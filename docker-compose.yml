@@ -1,0 +1,36 @@
+# Interlock page started via Docker Compose.
+#
+#   docker compose up --build
+#   open http://localhost:8080
+#
+# The 32 MiB cap is declared both for Compose (mem_limit) and for swarm
+# (deploy.resources); the solver itself uses well under 1 MiB at 128th order.
+services:
+  interlock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: thermal-interlock:latest
+    container_name: thermal-interlock
+    ports:
+      - "8080:8080"
+    mem_limit: 32m
+    mem_reservation: 16m
+    cpus: "1.0"
+    volumes:
+      - interlock-state:/var/lib/thermal-interlock
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "thermal_cli", "balance"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 32M
+          cpus: "1.0"
+
+volumes:
+  interlock-state:

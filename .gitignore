@@ -1,0 +1,12 @@
+# Build artifacts
+/build/
+*.o
+*.a
+
+# Local runtime state
+/state.json
+*.tmp
+
+# Editor / OS noise
+*.swp
+.DS_Store

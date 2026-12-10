@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>激光方窗 · 对焦与快门联锁台</title>
+<style>
+  :root {
+    --bg:#0f1419; --panel:#182029; --line:#2a3644; --txt:#d7e0e8;
+    --muted:#8a99a8; --accent:#4aa8ff; --ok:#3fbf6b; --warn:#ffb020;
+    --bad:#ff5d5d; --idle:#7d8ea0;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.55 -apple-system,"Segoe UI",Roboto,"PingFang SC","Microsoft YaHei",sans-serif;
+         background:var(--bg); color:var(--txt); }
+  header { padding:18px 24px; border-bottom:1px solid var(--line);
+           display:flex; align-items:baseline; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; letter-spacing:.5px; }
+  header .sub { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns:340px 1fr; gap:18px; padding:18px 24px; }
+  @media (max-width:900px){ main{grid-template-columns:1fr;} }
+  .card { background:var(--panel); border:1px solid var(--line);
+          border-radius:10px; padding:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:1px;
+             color:var(--muted); margin:0 0 12px; }
+  .state-badge { display:inline-flex; align-items:center; gap:8px;
+                 font-size:16px; font-weight:700; padding:8px 14px; border-radius:999px;
+                 border:1px solid var(--line); }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--idle); }
+  .STANDBY .dot { background:var(--idle); }
+  .LASING  .dot { background:var(--ok); box-shadow:0 0 10px var(--ok); }
+  .LOCKOUT .dot { background:var(--bad); box-shadow:0 0 10px var(--bad); }
+  .metric { display:grid; grid-template-columns:1fr auto; gap:4px 12px;
+            padding:7px 0; border-bottom:1px dashed var(--line); }
+  .metric:last-child{ border-bottom:none; }
+  .metric .k { color:var(--muted); }
+  .metric .v { font-variant-numeric:tabular-nums; font-weight:600; }
+  .pass { color:var(--ok); } .fail { color:var(--bad); }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  button { background:var(--accent); color:#06121f; border:0; border-radius:8px;
+           padding:9px 14px; font-weight:700; cursor:pointer; min-width:92px; }
+  button.secondary { background:#2c3a49; color:var(--txt); }
+  button.danger { background:var(--bad); color:#1a0606; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input { width:100%; background:#0e151c; border:1px solid var(--line); color:var(--txt);
+          border-radius:8px; padding:8px 10px; font-size:14px; font-variant-numeric:tabular-nums; }
+  .hgrid { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .log { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px;
+         background:#0b1117; border:1px solid var(--line); border-radius:8px;
+         padding:10px; max-height:260px; overflow:auto; white-space:pre-wrap; }
+  .log .err { color:var(--bad); } .log .ok { color:var(--ok); }
+  .eventline { margin-top:8px; padding:8px 10px; border-radius:8px;
+               background:#0b1117; border-left:3px solid var(--accent); font-size:13px; }
+  .eventline.err { border-left-color:var(--bad); }
+  .note { color:var(--muted); font-size:12px; margin-top:10px; }
+  .gridnote { font-size:11px; color:var(--muted); margin-top:6px; }
+  canvas { width:100%; height:300px; background:#0b1117; border-radius:8px;
+           border:1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>激光方窗 · 对焦与快门联锁台</h1>
+  <span class="sub">Ω=[-0.5,0.5]² · 孔径 A=[-0.25,0.25]² · 单元中心有限体积 + Newton/PCG · 64/128 阶双格（细格判据）</span>
+</header>
+<main>
+  <section class="card">
+    <h2>联锁状态</h2>
+    <div id="badge" class="state-badge STANDBY"><span class="dot"></span><span id="state">STANDBY</span></div>
+    <div style="margin-top:14px">
+      <div class="metric"><span class="k">快门</span><span class="v" id="shutter">关闭（待机 c=0）</span></div>
+      <div class="metric"><span class="k">锁定焦距 c</span><span class="v" id="lockedC">0.0000</span></div>
+      <div class="metric"><span class="k">最小 σ 对应 c*</span><span class="v" id="cOpt">—</span></div>
+      <div class="metric"><span class="k">峰温 peak（细格）</span><span class="v" id="peak">—</span></div>
+      <div class="metric"><span class="k">畸变 σ（锁定 c）</span><span class="v" id="sigma">—</span></div>
+      <div class="metric"><span class="k">峰温上限判定</span><span class="v" id="peakOk">—</span></div>
+      <div class="metric"><span class="k">σ 上限判定</span><span class="v" id="sigmaOk">—</span></div>
+      <div class="metric"><span class="k">求解耗时 / 峰值内存</span><span class="v" id="perf">—</span></div>
+      <div class="metric"><span class="k">Newton / PCG 迭代</span><span class="v" id="iters">—</span></div>
+    </div>
+    <div class="gridnote">粗格 64 阶仅作交叉核对；所有联锁判定以 128 阶细格为准。闭锁不自解，仅复归可重新评估。</div>
+
+    <h2 style="margin-top:20px">操作</h2>
+    <div class="row">
+      <button id="btnOn">开光</button>
+      <button id="btnReset" class="secondary">复归</button>
+      <button id="btnStop" class="danger">停光</button>
+    </div>
+    <div id="event" class="eventline">等待首次状态刷新…</div>
+  </section>
+
+  <section>
+    <div class="card">
+      <h2>运行参数（在用修改保留锁定 c 并重算，超限即闭锁）</h2>
+      <label>功率 P（&gt; 0，均摊于 A）</label>
+      <input id="P" type="number" step="0.01" min="0.0001">
+      <label>四边换热系数 h ∈ [0,10]：左、右、下、上</label>
+      <div class="hgrid">
+        <input id="h0" type="number" step="0.1" min="0" max="10">
+        <input id="h1" type="number" step="0.1" min="0" max="10">
+        <input id="h2" type="number" step="0.1" min="0" max="10">
+        <input id="h3" type="number" step="0.1" min="0" max="10">
+      </div>
+      <label>峰温正上限</label>
+      <input id="limPeak" type="number" step="0.01" min="0.0001">
+      <label>畸变 σ 正上限</label>
+      <input id="limSigma" type="number" step="0.001" min="0.0001">
+      <div class="row">
+        <button id="btnApply">应用并重算</button>
+        <button id="btnRefresh" class="secondary">刷新状态</button>
+      </div>
+      <div class="note">非法输入（P≤0、h 越界、上限非正等）将被拒收，原态保持不变。</div>
+    </div>
+
+    <div class="card" style="margin-top:18px">
+      <h2>事件审计</h2>
+      <div id="log" class="log"></div>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let lastState = "";
+function addLog(text, isErr){
+  const el = $("log");
+  const line = document.createElement("div");
+  line.className = isErr ? "err" : "";
+  line.textContent = new Date().toLocaleTimeString() + "  " + text;
+  el.prepend(line);
+}
+async function api(path, payload){
+  const opt = payload ? {method:"POST", headers:{"Content-Type":"application/json"},
+                         body:JSON.stringify(payload)} : {};
+  const r = await fetch(path, opt);
+  const data = await r.json();
+  render(data);
+  if(!data.ok) addLog((payload?JSON.stringify(payload):"GET "+path)+" -> 拒收: " + data.message, true);
+  return data;
+}
+function fmt(x, d=4){ return (x===null||x===undefined||Number.isNaN(x)) ? "—" : Number(x).toFixed(d); }
+function render(s){
+  $("badge").className = "state-badge " + s.state;
+  $("state").textContent = s.state;
+  $("shutter").textContent = s.shutterOpen ? "开放（出光中）" : "关闭";
+  $("lockedC").textContent = fmt(s.lockedC);
+  $("cOpt").textContent = fmt(s.cOptimal);
+  $("peak").textContent = fmt(s.peak);
+  $("sigma").textContent = fmt(s.sigma);
+  $("peakOk").innerHTML = s.peakOk ? '<span class="pass">达标 ≤ '+s.limits.peak+'</span>'
+                                   : '<span class="fail">超限</span>';
+  $("sigmaOk").innerHTML = s.sigmaOk ? '<span class="pass">达标 ≤ '+s.limits.sigma+'</span>'
+                                     : '<span class="fail">超限</span>';
+  $("perf").textContent = s.solveWallSec.toFixed(3) + " s / " +
+                          (s.peakBytes/1048576).toFixed(2) + " MiB";
+  $("iters").textContent = s.newtonIter + " / " + s.cgIter;
+  $("event").textContent = s.lastEvent || s.message || "";
+  $("event").className = "eventline" + (s.ok ? "" : " err");
+  if(!$("P").matches(":focus")) $("P").value = s.P;
+  if(document.activeElement.tagName !== "INPUT"){
+    [s.h[0],s.h[1],s.h[2],s.h[3]].forEach((v,i)=>$("h"+i).value=v);
+    $("limPeak").value = s.limits.peak;
+    $("limSigma").value = s.limits.sigma;
+  }
+  $("btnOn").disabled = s.state !== "STANDBY";
+  $("btnReset").disabled = s.state !== "LOCKOUT";
+  if(s.state !== lastState){
+    addLog("状态迁移: " + lastState + " -> " + s.state + "（" + s.message + "）", !s.ok);
+    lastState = s.state;
+  }
+}
+$("btnOn").onclick = () => api("/api/command", {cmd:"light_on"});
+$("btnStop").onclick = () => api("/api/command", {cmd:"stop"});
+$("btnReset").onclick = () => api("/api/command", {cmd:"reset"});
+$("btnRefresh").onclick = () => api("/api/status");
+$("btnApply").onclick = async () => {
+  const body = {
+    P: parseFloat($("P").value),
+    h: [0,1,2,3].map(i => parseFloat($("h"+i).value)),
+    limits: { peak: parseFloat($("limPeak").value),
+              sigma: parseFloat($("limSigma").value) }
+  };
+  if([body.P,...body.h,body.limits.peak,body.limits.sigma].some(Number.isNaN)){
+    addLog("应用拒收: 存在非数值字段", true); return;
+  }
+  const s = await api("/api/config", body);
+  if(s.ok) addLog("应用新配置并重算完成");
+};
+api("/api/status");
+setInterval(() => api("/api/status"), 5000);
+</script>
+</body>
+</html>
